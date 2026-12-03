@@ -1,194 +1,155 @@
-# REPLY Track
+<div align="center">
 
-A minimal dashboard template for teachers and students, ready to be extended.
+# Chiron.ai
 
-- **Next.js 16** (App Router) + **React 19** + TypeScript
-- **Supabase** for authentication (email/password) and data (free tier is enough)
-- **Material Design 3** via Google's [Material Web](https://material-web.dev/) components and M3 design tokens
+**Helping maths teachers spot learning gaps before students fall behind.**
 
-What's included:
+An AI maths tutor and class insight dashboard where students ask questions privately, earn XP for genuine reasoning, take an end-of-session quiz, and share their progress hexagon and recent questions with their teacher.
 
-- Sign-up (with a **teacher** / **student** choice) and sign-in pages
-- Route protection: logged-out users always land on `/login`, logged-in users on the dashboard
-- Roles stored in a Supabase `profiles` table, protected by Row Level Security
-- A dashboard with an M3 navigation rail built from a single config array (with per-role visibility) and a log-out button
-- An Overview page for each role: students see their stats hexagon and feedback, and the other cards are placeholders
-- Study sessions for students: chat with an AI maths tutor, earn XP for good questions, and finish with a quiz
-- A Students page for teachers, showing every student's hexagon and AI-written feedback
-- Light and dark theme (follows the operating system)
+<p>
+  <img src="https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 16" />
+  <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5" />
+  <img src="https://img.shields.io/badge/Supabase-Auth%20%26%20RLS-3FCF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
+  <img src="https://img.shields.io/badge/Material%20Web-3-65558F?style=flat-square&logo=materialdesign&logoColor=white" alt="Material Web 3" />
+  <img src="https://img.shields.io/badge/OpenAI-Responses%20API-412991?style=flat-square&logo=openai&logoColor=white" alt="OpenAI Responses API" />
+</p>
 
----
+<img src="docs/media/study-session.png" alt="Chiron.ai student study session with KaTeX maths rendering and live XP awards" width="100%" />
 
-## Prerequisites
+</div>
 
-- [Node.js](https://nodejs.org/) **20.9 or newer** (includes npm)
-- A free [Supabase](https://supabase.com/) account
-- An [OpenAI API key](https://platform.openai.com/api-keys) for the chatbot
+## Why we built Chiron.ai
 
-## Setup
+Plenty of students sit quietly through a maths lesson when they stop following a derivation, worried about slowing the class down or looking foolish in front of their peers. By the time a homework sheet or mock exam reveals the gap, the class has already moved on to topics that depend on it.
 
-### 1. Install
+Chiron.ai gives students a private place to ask the questions they held back in class, while giving teachers a clear picture of where each student is stuck. A student chats through a maths problem with an AI tutor that guides with hints before handing over a full solution, earns XP across six maths areas based on the quality of their thinking, and finishes with a short quiz on what they covered. When the session ends, Chiron.ai updates a running summary of strengths and areas to work on and sends the student's progress hexagon, feedback, and recent questions to the teacher's dashboard.
+
+We built Chiron.ai for the Reply Track at Great Uni Hack in Manchester.
+
+## From quiet confusion to clear class insight
+
+### 1. Guided maths sessions that reward real thinking
+
+Students open the Study tab and ask any mathematics question, or pick one of the starter prompts. The tutor replies in short Markdown messages with inline and display KaTeX maths, prompting the student to try a step first before giving a full worked answer.
+
+Behind each turn, a separate scorer grades the student's message on two axes: depth (`recall`, `clarify`, `apply`, `conceptual`) and quality (`none`, `basic`, `good`, `excellent`). Vague messages like "I don't get it" earn nothing, whereas a specific question or a correct worked step earns XP distributed across six Mathematics stats: Algebra, Calculus, Geometry, Discrete, Probability & Stats, and Linear Algebra. Each stat climbs a five-tier rank ladder (`Novice`, `Apprentice`, `Adept`, `Expert`, `Master`), displayed inline as XP badges and plotted on the student's Overview hexagon.
+
+### 2. End-of-session quizzes with real stakes
+
+When a student clicks **End & take quiz**, Chiron.ai generates a 3-question multiple-choice quiz tailored to the exact topics discussed in that chat, avoiding word-for-word repeats of earlier examples.
+
+Passing requires at least 2 correct answers out of 3 and awards +5 XP per correct answer to the tested stat. Failing deducts 50% of the XP earned during that session (rounded up per stat), so students have to verify their understanding rather than collecting XP by asking surface-level questions.
+
+### 3. Teacher class view and running feedback
+
+After the quiz is submitted, Chiron.ai rewrites a short running note about the student using their previous feedback, the session transcript, and the quiz score, then publishes an updated stats snapshot to Supabase.
+
+<img src="docs/media/teacher-students.png" alt="Chiron.ai teacher Students page showing class progress hexagons, running AI feedback, and expandable stats and recent activity" width="100%" />
+
+On the **Students** page, teachers see every student side by side with their 6-axis Mathematics hexagon, plain-English feedback split into "Doing well" and "To work on", and an expandable **Stats and recent activity** section containing the full stat table alongside the student's recent questions and quiz outcomes.
+
+## Under the hood
+
+<img src="docs/media/architecture.png" alt="Chiron.ai system architecture diagram showing browser UI, Next.js 16 server routes and actions, OpenAI Responses API, Supabase Postgres with RLS, and local session storage" width="100%" />
+
+1. **Two-model streaming pipeline with strict JSON schemas** (`features/chatbot/chatRoute.ts`, `features/chatbot/tutor.ts`, `features/chatbot/scorer.ts`, `features/chatbot/openai.ts`). `POST /api/chat` streams newline-delimited JSON (`delta`, `scoring`, `award`) over a `ReadableStream`. The tutor streams tokens from `gpt-6.1-sol`, then `gpt-6-luna` evaluates the student's message using OpenAI Structured Outputs (`strict: true` JSON Schema). If the scorer call fails, `recordQuestion()` automatically falls back to a dependency-free regex keyword and depth classifier in `features/logic/stats/classifier.ts` that matches longer multi-word phrases first so `"linear algebra"` is not double-counted as `"algebra"`.
+
+2. **Pure, anti-grinding XP engine with optimistic concurrency** (`features/logic/stats/engine.ts`, `features/logic/stats/config.ts`, `features/logic/stats/store.ts`). All stat calculations live in pure functions with no I/O: base XP (`10`) scaled by depth (`0.6` to `1.6`) and quality (`0` to `1.0`), capped at `50 XP` per stat per UTC day, with a SHA-1 duplicate check across the last 50 questions. Writes to `public.student_stats` store both the canonical `jsonb` profile and a rendered Markdown stats file, using a `version` column for optimistic concurrency control (retrying up to 25 times on conflict).
+
+3. **Non-blocking teacher snapshots via Next.js `after()`** (`features/chatbot/actions.ts`, `features/chatbot/feedback.ts`, `features/logic/stats/markdown.ts`, `features/logic/studentFiles.ts`). Submitting a quiz immediately marks answers, applies XP gains or deductions, and returns the session summary to the student. Updating the running feedback note and uploading the Markdown snapshot to `public.student_files` runs in the background inside `after()`, keeping the quiz submission responsive even if an LLM call is slow.
+
+4. **Role-based access with Next.js 16 proxy and Supabase RLS** (`src/proxy.ts`, `features/logic/auth/proxy.ts`, `features/logic/migrations/`). Every request passes through the Next.js 16 proxy to refresh Supabase auth cookies and redirect unauthenticated users to `/login`. Roles (`student` or `teacher`) are stored in `public.profiles` with Row Level Security preventing users from modifying their own role. Students can read only their own `student_stats` row, teachers can read every student's stats and `student_files`, and all XP writes go through the server-only `SUPABASE_SERVICE_ROLE_KEY`. Quiz answer indices are stripped in `toClientSession()` (`features/chatbot/sessions.ts`) before session state is sent to the browser.
+
+## Quick start
+
+### Prerequisites
+
+- Node.js 20.9 or newer (includes npm)
+- A [Supabase](https://supabase.com/) project (free tier works)
+- An [OpenAI API key](https://platform.openai.com/api-keys)
+
+### 1. Clone and install
 
 ```bash
-git clone https://github.com/Dan-Banfield/REPLY-Track.git
-cd REPLY-Track
+git clone https://github.com/Dan-Banfield/Chiron.ai.git
+cd Chiron.ai
 npm install
 ```
 
-### 2. Create a Supabase project
+### 2. Configure environment variables
 
-In the [Supabase dashboard](https://supabase.com/dashboard), click **New project**, choose a name and a database password, and wait for it to finish setting up.
-
-### 3. Environment variables
-
-Copy the template, then fill in your project's values:
+Copy the template and fill in your Supabase and OpenAI keys:
 
 ```bash
 cp .env.example .env
 ```
 
-```dotenv
-NEXT_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-secret-key
-OPENAI_API_KEY=your-openai-key
-```
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL (browser-safe) |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Yes | Supabase anon or publishable key (browser-safe) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes | Server-only secret key used to write `student_stats` and upload `student_files` |
+| `OPENAI_API_KEY` | Yes | Server-only OpenAI key for the tutor, scorer, quiz generator, and feedback writer |
+| `OPENAI_TUTOR_MODEL` | No | Overrides the default tutor model (`gpt-6.1-sol`) |
+| `OPENAI_SCORER_MODEL` | No | Overrides the default structured-output model (`gpt-6-luna`) |
 
-| Variable | Where to find it |
-| --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → **Project Settings → API** (called **Data API** in newer dashboards) → Project URL. The **Connect** button at the top of the project shows it too. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → **Project Settings → API Keys** → the **anon** key (legacy) or the **publishable** key (`sb_publishable_…`); either works |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → **Project Settings → API Keys** → the **secret** key (`sb_secret_…`) or the legacy **service_role** key. **Secret**: the server uses it to save student stats and upload students' files for teachers. |
-| `OPENAI_API_KEY` | [platform.openai.com/api-keys](https://platform.openai.com/api-keys). **Secret**: only the chatbot needs it. |
+This project reads `.env` (git-ignored). Never prefix `SUPABASE_SERVICE_ROLE_KEY` or `OPENAI_API_KEY` with `NEXT_PUBLIC_`.
 
-- This project uses **`.env`** (not `.env.local`). It is git-ignored; `.env.example` is the committed template.
-- The two `NEXT_PUBLIC_` values are safe to expose to the browser. **Never** give `OPENAI_API_KEY` or `SUPABASE_SERVICE_ROLE_KEY` a `NEXT_PUBLIC_` name, and never commit `.env`.
+### 3. Run database migrations
 
-### 4. Create the database tables
+In the Supabase dashboard, open **SQL Editor** and run the three migration files in [`features/logic/migrations/`](features/logic/migrations/) in filename order:
 
-Create the tables once by running the SQL files in [`features/logic/migrations/`](features/logic/migrations/), **in filename order**:
+1. [`20261107000000_create_profiles.sql`](features/logic/migrations/20261107000000_create_profiles.sql) creates `user_role`, `profiles`, RLS policies, and the sign-up trigger.
+2. [`20261107180000_create_student_files.sql`](features/logic/migrations/20261107180000_create_student_files.sql) creates `student_files` for teacher snapshots.
+3. [`20261107190000_create_student_stats.sql`](features/logic/migrations/20261107190000_create_student_stats.sql) creates `student_stats` with JSONB, Markdown, and optimistic version locking.
 
-1. Supabase → **SQL Editor → New query**
-2. Paste the **whole** contents of [`20261107000000_create_profiles.sql`](features/logic/migrations/20261107000000_create_profiles.sql) and click **Run**. You should see *"Success. No rows returned"*.
-3. Do the same with [`20261107180000_create_student_files.sql`](features/logic/migrations/20261107180000_create_student_files.sql), then [`20261107190000_create_student_stats.sql`](features/logic/migrations/20261107190000_create_student_stats.sql).
-4. Check **Table Editor** (schema `public`): `profiles`, `student_files` and `student_stats` should now exist.
+For local development, disable **Confirm email** under Supabase **Authentication > Sign In / Providers > Email** to avoid hitting the free tier's hourly email limit.
 
-The first script creates:
-
-- the `user_role` type (`teacher` | `student`)
-- the `profiles` table and its security rules (users can read only their own profile and can't change their role)
-- a trigger that creates a profile whenever someone signs up
-- profiles for any accounts that already exist
-
-The second, `20261107180000_create_student_files.sql`, creates `student_files`: a copy of each student's stats file, uploaded when they finish a session, which teachers read on the Students page.
-
-The third creates `student_stats`, which holds each student's live hexagon stats (as JSON plus a readable Markdown copy). Students can read their own row and teachers can read everyone's. Only the server can write, using the secret key. See [`features/logic/backend.md`](features/logic/backend.md).
-
-All scripts are safe to run more than once. If more migration files are added later, run them in filename order.
-
-### 5. Auth settings
-
-Under Supabase → **Authentication**:
-
-- **Sign In / Providers → Email** must be enabled (it is by default).
-- **Confirm email** (same screen) is on by default: new users must click a link in an email before they can sign in. The free tier's built-in email sender only allows a few emails per hour, so **turn it off while developing**. For production, keep it on and set up custom SMTP.
-- **Minimum password length** defaults to 6, which matches the sign-up form. If you change it, also update `minLength` in `features/ux/auth/SignupForm.tsx`.
-- **URL Configuration → Site URL** is where confirmation emails send people. Keep `http://localhost:3000` for local development; set your real URL when you deploy.
-
-### 6. Run locally
+### 4. Start the app
 
 ```bash
 npm run dev
 ```
 
-Open http://localhost:3000. You'll be redirected to `/login`.
+Open `http://localhost:3000`, sign up as a **Student** to run a study session and quiz, then sign up as a **Teacher** to view class hexagons, feedback, and recent questions under **Students**.
 
-1. Click **Sign up**, enter an email and password, choose **Teacher** or **Student**, and create the account.
-2. Sign in. You land on the dashboard, and the Overview shows the content for your role.
-3. **Log out** is at the bottom of the navigation rail.
-4. As a student, open **Study** in the rail to chat with the tutor. Your stats appear on the Overview. Once you finish a session, you also get written feedback there, and teachers see your hexagon and feedback under **Students**. Stats and sessions are saved in a git-ignored `data/` folder.
+## Commands
 
-## Scripts
-
-| Command | What it does |
+| Command | Description |
 | --- | --- |
-| `npm run dev` | Start the dev server at http://localhost:3000 |
-| `npm run build` | Production build (also type-checks) |
-| `npm run start` | Serve the production build (run `build` first) |
+| `npm run dev` | Start the Next.js 16 dev server on `http://localhost:3000` |
+| `npm run build` | Build for production and run TypeScript type checks |
+| `npm run start` | Serve the production build |
 | `npm run lint` | Run ESLint |
 
-## Project structure
+## Hosting notes
 
-The code is organised in **feature folders**: each doc in `features/` sits in its own folder together with the code it describes.
+When deploying to Vercel or another Node.js host, set the four required environment variables above and update Supabase **Authentication > URL Configuration > Site URL** to your production domain. Note that active study session transcripts are currently stored on the local filesystem under `data/sessions/` (`features/chatbot/sessions.ts`), so ephemeral serverless environments will need persistent storage or a Supabase table if you want mid-session chats to survive cold starts.
 
-```
-features/
-├── logic/                   # How it works: auth, roles, Supabase, SQL, hexagon stats
-│   ├── logic.md             # Docs for this folder
-│   ├── backend.md           # Docs for the stats engine, its Supabase storage and /api/stats
-│   ├── auth/                # Server Actions, proxy (route protection), roles, routes, getCurrentUser()
-│   ├── stats/               # Stats engine: XP, ranks, hexagon, Supabase storage, API handlers
-│   ├── supabase/            # Supabase clients (server, browser, and admin/service_role)
-│   └── migrations/          # SQL to run in the Supabase SQL Editor
-├── ux/                      # What users see: theme, components, screens
-│   ├── ux.md                # Docs for this folder
-│   ├── theme/               # Material 3 colour and type tokens (light + dark), global CSS
-│   ├── material/            # Material Web setup, form components, icon font
-│   ├── navigation/          # navigation.ts (one entry per page) + the navigation rail
-│   ├── root/                # Root layout and error page
-│   ├── auth/                # Login and sign-up pages, log-out button
-│   └── dashboard/           # Dashboard layout and the Overview page (per role, with the stats hexagon)
-├── chatbot/                 # Study sessions: tutor, scorer, quiz, chat screen
-│   └── chatbot.md           # Docs for this folder
-├── teacher/                 # The Students page
-│   └── teacher.md           # Docs for this folder
-└── leaderboard/             # Planned feature (docs only so far)
-src/                         # Next.js entry points only: one-line re-exports from features/
-├── proxy.ts                 # → features/logic/auth/proxy.ts (+ which URLs it runs on)
-└── app/                     # Routes: layout, error, (auth)/login, (auth)/signup, dashboard, api/chat, api/stats
+## Repository layout
+
+Feature code and its technical documentation sit together under `features/`, while `src/` holds one-line Next.js App Router re-exports.
+
+```text
+├── docs/media/              # README screenshots and architecture diagram
+├── features/
+│   ├── chatbot/             # Streaming tutor, scorer, quiz generator, feedback writer, chat UI
+│   ├── leaderboard/         # Design notes for planned leaderboard views
+│   ├── logic/
+│   │   ├── auth/            # Auth actions, proxy route guard, roles, getCurrentUser()
+│   │   ├── migrations/      # Supabase SQL schema and RLS policies
+│   │   ├── stats/           # Pure XP/rank engine, keyword fallback, Supabase store, /api/stats handlers
+│   │   └── supabase/        # Server, browser, and admin Supabase clients
+│   ├── teacher/             # Teacher Students page (hexagons, feedback, activity details)
+│   └── ux/                  # Material 3 theme tokens, Material Web setup, nav rail, Overview, KaTeX Markdown
+└── src/
+    ├── proxy.ts             # Next.js 16 route proxy entry point
+    └── app/                 # App Router pages and API routes (/api/chat, /api/stats/*)
 ```
 
-Next.js requires routes to live in `src/app/` and the proxy in `src/proxy.ts`, so those files stay there as one-line re-exports, e.g. `export { default, metadata } from '@features/ux/auth/LoginPage';`. Import feature code with the `@features/...` alias.
+Detailed per-module docs live in [`features/logic/logic.md`](features/logic/logic.md), [`features/logic/backend.md`](features/logic/backend.md), [`features/chatbot/chatbot.md`](features/chatbot/chatbot.md), [`features/teacher/teacher.md`](features/teacher/teacher.md), and [`features/ux/ux.md`](features/ux/ux.md).
 
-## Common tasks
+## Credits
 
-- **Add a dashboard page:**
-  1. Put the page component in a feature folder (e.g. `features/<feature>/MyPage.tsx`).
-  2. Add a one-line route entry `src/app/dashboard/<name>/page.tsx` that re-exports it.
-  3. Add one entry to `NAV_ITEMS` in [`features/ux/navigation/navigation.ts`](features/ux/navigation/navigation.ts) with its label, URL, [Material Symbols](https://fonts.google.com/icons) icon and the roles that can see it.
-  
-  Full walkthrough in [`features/ux/ux.md`](features/ux/ux.md#navigation-config-featuresuxnavigationnavigationts). If the page is for some roles only, also check the role in the page; see [`features/logic/logic.md`](features/logic/logic.md#role-restricted-pages).
-- **Change someone's role:** Supabase → **Table Editor → `profiles`**, then edit the `role` column. It takes effect on their next page load.
-- **Change the brand colour:** see "Theme" in [`features/ux/ux.md`](features/ux/ux.md#theme-design-tokens).
-
-## Troubleshooting
-
-| Problem | Fix |
-| --- | --- |
-| **"Something went wrong"** right after signing in; the terminal shows *"Could not find the table 'public.profiles'"* | The SQL hasn't been run in this Supabase project. Do [step 4](#4-create-the-database-tables), then click **Try again**. |
-| "Something went wrong" and the terminal shows *"No valid profile found for user …"* | That account has no row in `profiles` (e.g. it was deleted). Re-run the SQL from step 4; it adds missing profiles. |
-| *"Confirm your email address before signing in."* | Click the link in the confirmation email, or turn off **Confirm email** (step 5). Accounts created in the dashboard need **Auto Confirm User** ticked. |
-| *"Too many sign-up emails were sent recently."* | The free tier's email limit was hit. Turn off **Confirm email** while developing (step 5). |
-| *"Sign-in failed. Please try again."* and the terminal shows `fetch failed` | `.env` still has placeholder or wrong values. Fix them and restart `npm run dev`. |
-| `/api/stats/...` returns *"Table public.student_stats is missing…"* | Run the second SQL file from [step 4](#4-create-the-database-tables). |
-| `/api/stats/...` returns `Internal server error` and the terminal mentions `SUPABASE_SERVICE_ROLE_KEY` | Add the secret key to `.env` ([step 3](#3-environment-variables)) and restart `npm run dev`. |
-| Every page errors with *"Your project's URL and Key (or API key) are required to create a Supabase client"* | `.env` is missing or a variable name is misspelled. Fix it and restart `npm run dev`. |
-| Sending a chat message shows *"Something went wrong"* | `OPENAI_API_KEY` is missing or wrong in `.env`. Fix it and restart `npm run dev`. The terminal shows the error from OpenAI. |
-| **Students** shows *"Something went wrong"*; the terminal shows *"Could not load student files"* | The student files SQL hasn't been run. Do [step 4](#4-create-the-database-tables), then click **Try again**. |
-| **Students** is out of date; the terminal shows *"Could not upload the student file"* | `SUPABASE_SERVICE_ROLE_KEY` is missing or wrong in `.env`, or the student files SQL hasn't been run. Fix it and restart `npm run dev`. The file uploads again when that student next finishes a session. |
-| Icons show as words (e.g. "dashboard") | The icon font couldn't load (offline?), or a new icon wasn't added to the list; see "Icons" in [`features/ux/ux.md`](features/ux/ux.md#icons-material-symbols). |
-| *"Another next dev server is already running"* | Only one dev server can run per project folder. Use the existing one, or stop it first. |
-
-## Documentation
-
-Detailed, up-to-date docs for developers (and AI coding agents) sit next to the code they describe in [`features/`](features/):
-
-- [`features/logic/logic.md`](features/logic/logic.md): auth flow, route protection, roles and SQL, Supabase setup, folder structure and conventions, gotchas
-- [`features/logic/backend.md`](features/logic/backend.md): hexagon stats: XP and rank rules, the `/api/stats` routes, the `student_stats` table, how the chatbot should report questions
-- [`features/ux/ux.md`](features/ux/ux.md): Material 3 theme and components, layout, navigation config, what each role sees
-- [`features/logic/backend.md`](features/logic/backend.md): the stats engine: XP rules, ranks, hexagon data, storage
-- [`features/chatbot/chatbot.md`](features/chatbot/chatbot.md): student sessions: tutor, scorer, quiz, what's not built yet
-- [`features/teacher/teacher.md`](features/teacher/teacher.md): the Students page and the `student_files` table
-- [`features/leaderboard/leaderboard.md`](features/leaderboard/leaderboard.md): planned feature (empty for now)
-
-[`AGENTS.md`](AGENTS.md) has notes for AI coding agents, including that this project uses Next.js 16 conventions (e.g. `proxy.ts` instead of `middleware.ts`).
+Built at Great Uni Hack (Manchester) by [Dan Banfield](https://github.com/Dan-Banfield), [Wesley Sutrisna](https://github.com/wesleysutrisna), and [RandomGeeb](https://github.com/RandomGeeb).
